@@ -14,7 +14,9 @@ var (
 )
 
 type decoratorFunc func(ctx context.Context, input chan string, output chan string) error
+
 type multiplexerFunc func(ctx context.Context, inputs []chan string, output chan string) error
+
 type separatorFunc func(ctx context.Context, input chan string, outputs []chan string) error
 
 type Conveyer struct {

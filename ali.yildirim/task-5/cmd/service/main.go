@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"log"
 	"os/signal"
 	"syscall"
 
@@ -43,7 +43,7 @@ func main() {
 			panic(err)
 		}
 
-		fmt.Printf("%s\n", value)
+		log.Println(value)
 	}
 
 	cancel()
