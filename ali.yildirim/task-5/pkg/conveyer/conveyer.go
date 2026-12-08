@@ -1,4 +1,4 @@
-package pipeline
+package conveyer
 
 import (
 	"context"
@@ -10,14 +10,14 @@ const undefinedValue = "undefined"
 
 var (
 	ErrChanNotFound    = errors.New("chan not found")
-	ErrPipelineStopped = errors.New("pipeline stopped")
+	ErrConveyerStopped = errors.New("conveyer stopped")
 )
 
 type decoratorFunc func(ctx context.Context, input chan string, output chan string) error
 type multiplexerFunc func(ctx context.Context, inputs []chan string, output chan string) error
 type separatorFunc func(ctx context.Context, input chan string, outputs []chan string) error
 
-type Pipeline struct {
+type Conveyer struct {
 	size     int
 	mutex    sync.RWMutex
 	channels map[string]chan string
@@ -27,8 +27,8 @@ type Pipeline struct {
 	closed   bool
 }
 
-func New(size int) *Pipeline {
-	return &Pipeline{
+func New(size int) *Conveyer {
+	return &Conveyer{
 		size:     size,
 		mutex:    sync.RWMutex{},
 		channels: make(map[string]chan string),
@@ -39,79 +39,79 @@ func New(size int) *Pipeline {
 	}
 }
 
-func (p *Pipeline) channel(name string) chan string {
-	existing, found := p.channels[name]
+func (c *Conveyer) channel(name string) chan string {
+	existing, found := c.channels[name]
 	if found {
 		return existing
 	}
 
-	created := make(chan string, p.size)
-	p.channels[name] = created
+	created := make(chan string, c.size)
+	c.channels[name] = created
 
 	return created
 }
 
-func (p *Pipeline) RegisterDecorator(
+func (c *Conveyer) RegisterDecorator(
 	handler func(ctx context.Context, input chan string, output chan string) error,
 	input string,
 	output string,
 ) {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
 
-	inputChan := p.channel(input)
-	outputChan := p.channel(output)
+	inputChan := c.channel(input)
+	outputChan := c.channel(output)
 
-	p.tasks = append(p.tasks, func(ctx context.Context) error {
+	c.tasks = append(c.tasks, func(ctx context.Context) error {
 		return decoratorFunc(handler)(ctx, inputChan, outputChan)
 	})
 }
 
-func (p *Pipeline) RegisterMultiplexer(
+func (c *Conveyer) RegisterMultiplexer(
 	handler func(ctx context.Context, inputs []chan string, output chan string) error,
 	inputs []string,
 	output string,
 ) {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
 
 	inputChans := make([]chan string, 0, len(inputs))
 	for _, name := range inputs {
-		inputChans = append(inputChans, p.channel(name))
+		inputChans = append(inputChans, c.channel(name))
 	}
 
-	outputChan := p.channel(output)
+	outputChan := c.channel(output)
 
-	p.tasks = append(p.tasks, func(ctx context.Context) error {
+	c.tasks = append(c.tasks, func(ctx context.Context) error {
 		return multiplexerFunc(handler)(ctx, inputChans, outputChan)
 	})
 }
 
-func (p *Pipeline) RegisterSeparator(
+func (c *Conveyer) RegisterSeparator(
 	handler func(ctx context.Context, input chan string, outputs []chan string) error,
 	input string,
 	outputs []string,
 ) {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
 
-	inputChan := p.channel(input)
+	inputChan := c.channel(input)
 
 	outputChans := make([]chan string, 0, len(outputs))
 	for _, name := range outputs {
-		outputChans = append(outputChans, p.channel(name))
+		outputChans = append(outputChans, c.channel(name))
 	}
 
-	p.tasks = append(p.tasks, func(ctx context.Context) error {
+	c.tasks = append(c.tasks, func(ctx context.Context) error {
 		return separatorFunc(handler)(ctx, inputChan, outputChans)
 	})
 }
 
-func (p *Pipeline) Run(ctx context.Context) error {
-	p.mutex.RLock()
-	tasks := make([]func(ctx context.Context) error, len(p.tasks))
-	copy(tasks, p.tasks)
-	p.mutex.RUnlock()
+func (c *Conveyer) Run(ctx context.Context) error {
+	c.mutex.RLock()
+	tasks := make([]func(ctx context.Context) error, len(c.tasks))
+	copy(tasks, c.tasks)
+	c.mutex.RUnlock()
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -138,55 +138,55 @@ func (p *Pipeline) Run(ctx context.Context) error {
 	}
 
 	waitGroup.Wait()
-	p.shutdown()
+	c.shutdown()
 
 	return firstErr
 }
 
-func (p *Pipeline) shutdown() {
-	p.doneOnce.Do(func() {
-		close(p.done)
+func (c *Conveyer) shutdown() {
+	c.doneOnce.Do(func() {
+		close(c.done)
 	})
 
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
 
-	if p.closed {
+	if c.closed {
 		return
 	}
 
-	p.closed = true
+	c.closed = true
 
-	for _, channel := range p.channels {
+	for _, channel := range c.channels {
 		close(channel)
 	}
 }
 
-func (p *Pipeline) Send(input string, data string) error {
-	p.mutex.RLock()
-	defer p.mutex.RUnlock()
+func (c *Conveyer) Send(input string, data string) error {
+	c.mutex.RLock()
+	defer c.mutex.RUnlock()
 
-	channel, found := p.channels[input]
+	channel, found := c.channels[input]
 	if !found {
 		return ErrChanNotFound
 	}
 
-	if p.closed {
-		return ErrPipelineStopped
+	if c.closed {
+		return ErrConveyerStopped
 	}
 
 	select {
 	case channel <- data:
 		return nil
-	case <-p.done:
-		return ErrPipelineStopped
+	case <-c.done:
+		return ErrConveyerStopped
 	}
 }
 
-func (p *Pipeline) Recv(output string) (string, error) {
-	p.mutex.RLock()
-	channel, found := p.channels[output]
-	p.mutex.RUnlock()
+func (c *Conveyer) Recv(output string) (string, error) {
+	c.mutex.RLock()
+	channel, found := c.channels[output]
+	c.mutex.RUnlock()
 
 	if !found {
 		return "", ErrChanNotFound
