@@ -6,8 +6,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/aliyildirim/task-5/pkg/conveyer"
 	"github.com/aliyildirim/task-5/pkg/handlers"
-	"github.com/aliyildirim/task-5/pkg/pipeline"
 )
 
 const channelSize = 10
@@ -16,7 +16,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	pipe := pipeline.New(channelSize)
+	pipe := conveyer.New(channelSize)
 
 	pipe.RegisterDecorator(handlers.PrefixDecoratorFunc, "input", "decorated")
 	pipe.RegisterSeparator(handlers.SeparatorFunc, "decorated", []string{"first", "second"})
@@ -43,7 +43,7 @@ func main() {
 			panic(err)
 		}
 
-		fmt.Println(value)
+		fmt.Printf("%s\n", value)
 	}
 
 	cancel()
