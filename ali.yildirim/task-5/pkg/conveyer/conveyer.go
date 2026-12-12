@@ -13,30 +13,24 @@ var (
 	ErrConveyerStopped = errors.New("conveyer stopped")
 )
 
-type decoratorFunc func(ctx context.Context, input chan string, output chan string) error
-
-type multiplexerFunc func(ctx context.Context, inputs []chan string, output chan string) error
-
-type separatorFunc func(ctx context.Context, input chan string, outputs []chan string) error
-
 type Conveyer struct {
 	size     int
 	mutex    sync.RWMutex
 	channels map[string]chan string
 	tasks    []func(ctx context.Context) error
 	done     chan struct{}
-	doneOnce sync.Once
+	senders  sync.WaitGroup
 	closed   bool
 }
 
 func New(size int) *Conveyer {
 	return &Conveyer{
-		size:     size,
+		size:     max(size, 0),
 		mutex:    sync.RWMutex{},
 		channels: make(map[string]chan string),
 		tasks:    nil,
 		done:     make(chan struct{}),
-		doneOnce: sync.Once{},
+		senders:  sync.WaitGroup{},
 		closed:   false,
 	}
 }
@@ -54,9 +48,8 @@ func (c *Conveyer) channel(name string) chan string {
 }
 
 func (c *Conveyer) RegisterDecorator(
-	handler func(ctx context.Context, input chan string, output chan string) error,
-	input string,
-	output string,
+	handler func(ctx context.Context, input, output chan string) error,
+	input, output string,
 ) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -65,7 +58,7 @@ func (c *Conveyer) RegisterDecorator(
 	outputChan := c.channel(output)
 
 	c.tasks = append(c.tasks, func(ctx context.Context) error {
-		return decoratorFunc(handler)(ctx, inputChan, outputChan)
+		return handler(ctx, inputChan, outputChan)
 	})
 }
 
@@ -85,7 +78,7 @@ func (c *Conveyer) RegisterMultiplexer(
 	outputChan := c.channel(output)
 
 	c.tasks = append(c.tasks, func(ctx context.Context) error {
-		return multiplexerFunc(handler)(ctx, inputChans, outputChan)
+		return handler(ctx, inputChans, outputChan)
 	})
 }
 
@@ -105,7 +98,7 @@ func (c *Conveyer) RegisterSeparator(
 	}
 
 	c.tasks = append(c.tasks, func(ctx context.Context) error {
-		return separatorFunc(handler)(ctx, inputChan, outputChans)
+		return handler(ctx, inputChan, outputChans)
 	})
 }
 
@@ -134,48 +127,63 @@ func (c *Conveyer) Run(ctx context.Context) error {
 				errOnce.Do(func() {
 					firstErr = err
 				})
+
 				cancel()
 			}
 		}(task)
 	}
 
 	waitGroup.Wait()
+
 	c.shutdown()
 
 	return firstErr
 }
 
 func (c *Conveyer) shutdown() {
-	c.doneOnce.Do(func() {
-		close(c.done)
-	})
-
 	c.mutex.Lock()
-	defer c.mutex.Unlock()
 
 	if c.closed {
+		c.mutex.Unlock()
+
 		return
 	}
 
 	c.closed = true
+
+	close(c.done)
+	c.mutex.Unlock()
+
+	c.senders.Wait()
+
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
 
 	for _, channel := range c.channels {
 		close(channel)
 	}
 }
 
-func (c *Conveyer) Send(input string, data string) error {
+func (c *Conveyer) Send(input, data string) error {
 	c.mutex.RLock()
-	defer c.mutex.RUnlock()
 
 	channel, found := c.channels[input]
 	if !found {
+		c.mutex.RUnlock()
+
 		return ErrChanNotFound
 	}
 
 	if c.closed {
+		c.mutex.RUnlock()
+
 		return ErrConveyerStopped
 	}
+
+	c.senders.Add(1)
+	c.mutex.RUnlock()
+
+	defer c.senders.Done()
 
 	select {
 	case channel <- data:

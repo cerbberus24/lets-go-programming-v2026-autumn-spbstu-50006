@@ -16,11 +16,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	pipe := conveyer.New(channelSize)
+	pipeline := conveyer.New(channelSize)
 
-	pipe.RegisterDecorator(handlers.PrefixDecoratorFunc, "input", "decorated")
-	pipe.RegisterSeparator(handlers.SeparatorFunc, "decorated", []string{"first", "second"})
-	pipe.RegisterMultiplexer(handlers.MultiplexerFunc, []string{"first", "second"}, "output")
+	pipeline.RegisterDecorator(handlers.PrefixDecoratorFunc, "input", "decorated")
+	pipeline.RegisterSeparator(handlers.SeparatorFunc, "decorated", []string{"first", "second"})
+	pipeline.RegisterMultiplexer(handlers.MultiplexerFunc, []string{"first", "second"}, "output")
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -28,17 +28,17 @@ func main() {
 	done := make(chan error, 1)
 
 	go func() {
-		done <- pipe.Run(runCtx)
+		done <- pipeline.Run(runCtx)
 	}()
 
 	for _, line := range []string{"hello", "no multiplexer here", "world"} {
-		if err := pipe.Send("input", line); err != nil {
+		if err := pipeline.Send("input", line); err != nil {
 			panic(err)
 		}
 	}
 
 	for range 2 {
-		value, err := pipe.Recv("output")
+		value, err := pipeline.Recv("output")
 		if err != nil {
 			panic(err)
 		}

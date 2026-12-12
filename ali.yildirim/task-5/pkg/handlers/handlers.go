@@ -13,12 +13,15 @@ const (
 	noMultiplexerMarker = "no multiplexer"
 )
 
-var ErrCantBeDecorated = errors.New("can't be decorated")
+var (
+	ErrCantBeDecorated = errors.New("can't be decorated")
+	ErrNoOutputs       = errors.New("separator has no output channels")
+	ErrNoInputs        = errors.New("multiplexer has no input channels")
+)
 
 func PrefixDecoratorFunc(
 	ctx context.Context,
-	input chan string,
-	output chan string,
+	input, output chan string,
 ) error {
 	for {
 		select {
@@ -52,7 +55,7 @@ func SeparatorFunc(
 	outputs []chan string,
 ) error {
 	if len(outputs) == 0 {
-		return nil
+		return ErrNoOutputs
 	}
 
 	counter := 0
@@ -83,6 +86,10 @@ func MultiplexerFunc(
 	inputs []chan string,
 	output chan string,
 ) error {
+	if len(inputs) == 0 {
+		return ErrNoInputs
+	}
+
 	var waitGroup sync.WaitGroup
 
 	for _, input := range inputs {
